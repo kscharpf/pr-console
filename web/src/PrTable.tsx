@@ -4,8 +4,10 @@ import { useDialogs } from "./dialogs";
 import { useJobs } from "./jobs";
 import { enabled, useConfig } from "./config";
 import { useNarrow } from "./useNarrow";
-import { age, canTrain, isRunError, reviewColor, runColor, verdictColor } from "./status";
-import { commandFor, type ActionBody, type PrRow } from "./types";
+import { age, canTrain, isRunError, isRunStale, labelColor, reviewColor, runColor, verdictColor } from "./status";
+import { commandFor, type ActionBody, type PrRow, type RepoConfig } from "./types";
+
+const hasVerdict = (cfg: RepoConfig): boolean => Boolean(cfg.commands.verdict ?? cfg.commands.train_verdict);
 
 interface Props {
   prs: PrRow[];
@@ -14,7 +16,9 @@ interface Props {
 }
 
 export function PrTable({ prs, picked, onPick }: Props) {
+  const cfg = useConfig();
   const narrow = useNarrow();
+  const showVerdict = hasVerdict(cfg);
   if (narrow) return <PrCards prs={prs} picked={picked} onPick={onPick} />;
   return (
     <Table.ScrollContainer minWidth={1100}>
@@ -30,14 +34,14 @@ export function PrTable({ prs, picked, onPick }: Props) {
             <Table.Th>Age</Table.Th>
             <Table.Th>Labels</Table.Th>
             <Table.Th>Review</Table.Th>
-            <Table.Th>Verdict</Table.Th>
+            {showVerdict && <Table.Th>Verdict</Table.Th>}
             <Table.Th>Actions</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {prs.length === 0 && (
             <Table.Tr>
-              <Table.Td colSpan={11}>
+              <Table.Td colSpan={showVerdict ? 11 : 10}>
                 <Text c="dimmed">No open pull requests (yet).</Text>
               </Table.Td>
             </Table.Tr>
@@ -83,7 +87,7 @@ const PrRowView = memo(function PrRowView({ p, picked, onPick }: { p: PrRow; pic
             </Badge>
           )}
         </Text>
-        {p.is_train && <TrainInfo p={p} />}
+        <PrDetails p={p} />
       </Table.Td>
       <Table.Td className="nowrap">
         <Code>{p.branch}</Code>
@@ -98,11 +102,14 @@ const PrRowView = memo(function PrRowView({ p, picked, onPick }: { p: PrRow; pic
       <Table.Td>{age(p.created_at)}</Table.Td>
       <Table.Td className="nowrap">
         <Group gap={4}>
-          {p.labels.map((l) => (
-            <Badge key={l} size="sm" variant="outline" color={l === cfg.conventions.maintainer_label ? "orange" : "gray"}>
-              {l}
-            </Badge>
-          ))}
+          {p.labels.map((l) => {
+            const c = labelColor(cfg, l);
+            return (
+              <Badge key={l} size="sm" variant={c === "gray" ? "outline" : "light"} color={c}>
+                {l}
+              </Badge>
+            );
+          })}
         </Group>
       </Table.Td>
       <Table.Td className="nowrap">
@@ -123,18 +130,20 @@ const PrRowView = memo(function PrRowView({ p, picked, onPick }: { p: PrRow; pic
           {rv.author}
         </Text>
       </Table.Td>
-      <Table.Td className="nowrap">
-        <Tooltip label={v?.line || "no verdict line"} multiline maw={500} openDelay={300}>
-          <Badge color={verdictColor(cfg, v?.verdict)} variant="filled" data-testid={`verdict-${p.number}`}>
-            {v?.verdict ?? "…"}
-          </Badge>
-        </Tooltip>
-        {v && v.reasons.length > 0 && (
-          <Text size="xs" c="dimmed" className="wrap">
-            {v.reasons.join("; ")}
-          </Text>
-        )}
-      </Table.Td>
+      {hasVerdict(cfg) && (
+        <Table.Td className="nowrap">
+          <Tooltip label={v?.line || "no verdict line"} multiline maw={500} openDelay={300}>
+            <Badge color={verdictColor(cfg, v?.verdict)} variant="filled" data-testid={`verdict-${p.number}`}>
+              {v?.verdict ?? "…"}
+            </Badge>
+          </Tooltip>
+          {v && v.reasons.length > 0 && (
+            <Text size="xs" c="dimmed" className="wrap">
+              {v.reasons.join("; ")}
+            </Text>
+          )}
+        </Table.Td>
+      )}
       <Table.Td>
         <Actions p={p} />
       </Table.Td>
@@ -147,8 +156,11 @@ function Actions({ p }: { p: PrRow }) {
   const { run } = useJobs();
   const cfg = useConfig();
   const n = p.number;
-  const label = cfg.conventions.maintainer_label ?? "";
-  const nm = label !== "" && p.labels.includes(label);
+  const toggleLabels = [
+    cfg.conventions.ready_for_train_label,
+    cfg.conventions.not_ready_label,
+    cfg.conventions.maintainer_label,
+  ].filter((x): x is string => Boolean(x));
 
   const ask = async (b: ActionBody, title: string, message: string, confirmLabel: string, danger = true) => {
     if (await confirm({ title, message, command: commandFor(cfg, b), confirmLabel, danger })) void run(b);
@@ -201,36 +213,49 @@ function Actions({ p }: { p: PrRow }) {
               cancel+reverify
             </Button>
           )}
-          <Button
-            size="compact-xs"
-            variant="light"
-            color="red"
-            data-testid={`merge-${n}`}
-            onClick={() => void ask({ kind: "merge", pr: n }, `MERGE train #${n}`, "Merges this train into main with a merge commit.", "Merge")}
-          >
-            merge
-          </Button>
         </>
       )}
-      {enabled(cfg, "label") && (
-        <Button
-          size="compact-xs"
-          variant="light"
-          color="gray"
-          data-testid={`label-${n}`}
-          onClick={() =>
-            void ask(
-              { kind: "label", pr: n, add: !nm },
-              `${nm ? "Remove" : "Add"} label ${label} on #${n}`,
-              p.title,
-              nm ? "Remove label" : "Add label",
-              false,
-            )
-          }
-        >
-          {nm ? `− ${label}` : `+ ${label}`}
-        </Button>
-      )}
+      <Button
+        size="compact-xs"
+        variant="light"
+        color="red"
+        data-testid={`merge-${n}`}
+        onClick={() =>
+          void ask(
+            { kind: "merge", pr: n },
+            p.is_train ? `MERGE train #${n}` : `MERGE #${n}`,
+            p.is_train ? "Merges this train into main with a merge commit." : `Merges #${n} (${p.title}) into ${p.base} with a merge commit.`,
+            "Merge",
+          )
+        }
+      >
+        merge
+      </Button>
+      {enabled(cfg, "label") &&
+        toggleLabels.map((lbl) => {
+          const has = p.labels.includes(lbl);
+          const testId = lbl === cfg.conventions.maintainer_label ? `label-${n}` : `label-${n}-${lbl}`;
+          return (
+            <Button
+              key={lbl}
+              size="compact-xs"
+              variant="light"
+              color={labelColor(cfg, lbl)}
+              data-testid={testId}
+              onClick={() =>
+                void ask(
+                  { kind: "label", pr: n, add: !has, label: lbl },
+                  `${has ? "Remove" : "Add"} label ${lbl} on #${n}`,
+                  p.title,
+                  has ? "Remove label" : "Add label",
+                  false,
+                )
+              }
+            >
+              {has ? `− ${lbl}` : `+ ${lbl}`}
+            </Button>
+          );
+        })}
       <Button size="compact-xs" variant="light" color="red" data-testid={`close-${n}`} onClick={() => void close()}>
         close
       </Button>
@@ -238,32 +263,47 @@ function Actions({ p }: { p: PrRow }) {
   );
 }
 
-function TrainInfo({ p }: { p: PrRow }) {
+function PrDetails({ p }: { p: PrRow }) {
+  const cfg = useConfig();
+  const showVerify = Boolean(cfg.conventions.verify_workflow) || p.verify_run !== null;
+  if (!p.is_train && !showVerify) return null;
+  const stale = p.verify_run !== null && !isRunError(p.verify_run) && isRunStale(p.verify_run, p.head);
   return (
     <Stack gap={2} mt={4}>
-      <Text size="xs" c="dimmed">
-        constituents: {p.constituents.length ? p.constituents.map((c) => `#${c}`).join(", ") : "none found"}
-      </Text>
-      <Group gap={4}>
+      {p.is_train && (
         <Text size="xs" c="dimmed">
-          verify:
+          constituents: {p.constituents.length ? p.constituents.map((c) => `#${c}`).join(", ") : "none found"}
         </Text>
-        {p.verify_run === null ? (
+      )}
+      {showVerify && (
+        <Group gap={4}>
           <Text size="xs" c="dimmed">
-            no run
+            verify:
           </Text>
-        ) : isRunError(p.verify_run) ? (
-          <Text size="xs" c="red">
-            {p.verify_run.error}
-          </Text>
-        ) : (
-          <Anchor href={p.verify_run.url} target="_blank" rel="noreferrer" size="xs">
-            <Badge size="xs" color={runColor(p.verify_run)} variant="light">
-              {p.verify_run.status}/{p.verify_run.conclusion || "-"}
-            </Badge>
-          </Anchor>
-        )}
-      </Group>
+          {p.verify_run === null ? (
+            <Text size="xs" c="dimmed" data-testid={`verify-${p.number}`}>
+              no run
+            </Text>
+          ) : isRunError(p.verify_run) ? (
+            <Text size="xs" c="red" data-testid={`verify-${p.number}`}>
+              {p.verify_run.error}
+            </Text>
+          ) : (
+            <Tooltip
+              label={`Run is for ${p.verify_run.headSha.slice(0, 7)}, PR head is ${p.head.slice(0, 7)}`}
+              disabled={!stale}
+              openDelay={300}
+            >
+              <Anchor href={p.verify_run.url} target="_blank" rel="noreferrer" size="xs">
+                <Badge size="xs" color={runColor(p.verify_run, p.head)} variant="light" data-testid={`verify-${p.number}`}>
+                  {p.verify_run.status}/{p.verify_run.conclusion || "-"}
+                  {stale ? " (stale)" : ""}
+                </Badge>
+              </Anchor>
+            </Tooltip>
+          )}
+        </Group>
+      )}
     </Stack>
   );
 }
@@ -310,9 +350,11 @@ const PrCard = memo(function PrCard({ p, picked, onPick }: { p: PrRow; picked: b
           </Text>
         </Group>
         <Group gap="xs">
-          <Badge color={verdictColor(cfg, v?.verdict)} variant="filled" className="nowrap" data-testid={`verdict-${p.number}`}>
-            {v?.verdict ?? "…"}
-          </Badge>
+          {hasVerdict(cfg) && (
+            <Badge color={verdictColor(cfg, v?.verdict)} variant="filled" className="nowrap" data-testid={`verdict-${p.number}`}>
+              {v?.verdict ?? "…"}
+            </Badge>
+          )}
           <Badge size="sm" variant="light" color={reviewColor(rv.state)}>
             review: {rv.state}
           </Badge>
@@ -322,7 +364,7 @@ const PrCard = memo(function PrCard({ p, picked, onPick }: { p: PrRow; picked: b
             </Text>
           )}
         </Group>
-        {v && v.reasons.length > 0 && (
+        {hasVerdict(cfg) && v && v.reasons.length > 0 && (
           <Text size="xs" c="dimmed">
             {v.reasons.join("; ")}
           </Text>
@@ -340,14 +382,17 @@ const PrCard = memo(function PrCard({ p, picked, onPick }: { p: PrRow; picked: b
         </Text>
         {p.labels.length > 0 && (
           <Group gap={4}>
-            {p.labels.map((l) => (
-              <Badge key={l} size="sm" variant="outline" color={l === cfg.conventions.maintainer_label ? "orange" : "gray"}>
-                {l}
-              </Badge>
-            ))}
+            {p.labels.map((l) => {
+              const c = labelColor(cfg, l);
+              return (
+                <Badge key={l} size="sm" variant={c === "gray" ? "outline" : "light"} color={c}>
+                  {l}
+                </Badge>
+              );
+            })}
           </Group>
         )}
-        {p.is_train && <TrainInfo p={p} />}
+        <PrDetails p={p} />
         <Actions p={p} />
       </Stack>
     </Card>

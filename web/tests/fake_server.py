@@ -30,15 +30,28 @@ def pr(  # noqa: PLR0913, PLR0917  a fixture builder: each keyword is one field 
     train: bool = False,
     review: str = "APPROVED",
     answered: bool = True,
+    verify_run: server.GhRun | server.RunError | None = None,
 ) -> server.PrRow:
     branch = f"train/2026-11-08-{n}" if train else f"m3/wp-{n}"
+    head = f"{n:07d}abcdef"
+    default_run: server.GhRun | None = (
+        {
+            "databaseId": 7,
+            "status": "completed",
+            "conclusion": "success",
+            "url": "https://example.invalid/run/7",
+            "headSha": head,
+        }
+        if train
+        else None
+    )
     return {
         "number": n,
         "title": title,
         "branch": branch,
         "scope": branch.split("/", maxsplit=1)[0] + "/",
         "author": "octo",
-        "head": f"{n:07d}abcdef",
+        "head": head,
         "base": "main",
         "created_at": "2026-11-07T10:00:00Z",
         "draft": False,
@@ -48,17 +61,7 @@ def pr(  # noqa: PLR0913, PLR0917  a fixture builder: each keyword is one field 
         "constituents": [102, 101] if train else [],
         "summary": f"Summary of #{n}.",
         "url": f"https://github.com/example/none/pull/{n}",
-        "verify_run": (
-            {
-                "databaseId": 7,
-                "status": "completed",
-                "conclusion": "success",
-                "url": "https://example.invalid/run/7",
-                "headSha": "abc",
-            }
-            if train
-            else None
-        ),
+        "verify_run": verify_run if verify_run is not None else default_run,
         "status": {"verdict": verdict, "reasons": list(reasons), "line": f"#{n}: {verdict}"},
     }
 
@@ -73,8 +76,31 @@ PRS = [
         review="CHANGES_REQUESTED",
         answered=False,
     ),
-    pr(102, "feat(m3/wp-3b): second", "READY FOR TRAIN", labels=["needs-maintainer"]),
-    pr(101, "feat(m3/wp-3a): first", "READY FOR TRAIN"),
+    pr(
+        102,
+        "feat(m3/wp-3b): second",
+        "READY FOR TRAIN",
+        labels=["needs-maintainer"],
+        verify_run={
+            "databaseId": 8,
+            "status": "completed",
+            "conclusion": "success",
+            "url": "https://example.invalid/run/8",
+            "headSha": "oldhead123456",
+        },
+    ),
+    pr(
+        101,
+        "feat(m3/wp-3a): first",
+        "READY FOR TRAIN",
+        verify_run={
+            "databaseId": 9,
+            "status": "completed",
+            "conclusion": "success",
+            "url": "https://example.invalid/run/9",
+            "headSha": "0000101abcdef",
+        },
+    ),
 ]
 
 SESSIONS: server.SessionsView = {

@@ -24,6 +24,8 @@ class Conventions(TypedDict, total=False):
     train_title_prefix: str
     verify_workflow: str
     maintainer_label: str
+    ready_for_train_label: str
+    not_ready_label: str
     worktrees_dir: str
     reverify_lock_dir: str
     worktree_groups: dict[str, str]
@@ -103,6 +105,8 @@ CONVENTIONS = {
     "train_title_prefix",
     "verify_workflow",
     "maintainer_label",
+    "ready_for_train_label",
+    "not_ready_label",
     "worktrees_dir",
     "worktree_groups",
     "reverify_lock_dir",
@@ -254,6 +258,8 @@ ConventionKey = Literal[
     "train_title_prefix",
     "verify_workflow",
     "maintainer_label",
+    "ready_for_train_label",
+    "not_ready_label",
     "worktrees_dir",
     "reverify_lock_dir",
 ]
@@ -271,6 +277,10 @@ def _conventions(strs: dict[str, str], groups: dict[str, str]) -> Conventions:
             conv["verify_workflow"] = v
         elif k == "maintainer_label":
             conv["maintainer_label"] = v
+        elif k == "ready_for_train_label":
+            conv["ready_for_train_label"] = v
+        elif k == "not_ready_label":
+            conv["not_ready_label"] = v
         elif k == "worktrees_dir":
             conv["worktrees_dir"] = v
         elif k == "reverify_lock_dir":
@@ -284,10 +294,12 @@ def _conventions(strs: dict[str, str], groups: dict[str, str]) -> Conventions:
 def enabled_actions(cfg: Config) -> list[str]:
     """The /api/action kinds this config allows, in a fixed order."""
     out: list[str] = []
+    conv = cfg["conventions"]
+    has_label = any(conv.get(k) for k in ("maintainer_label", "ready_for_train_label", "not_ready_label"))
     for kind in ("reverify", "reverify_cancel", "merge", "close", "label", "train", "rebuild", "cleanup"):
         if kind in ACTION_COMMANDS and ACTION_COMMANDS[kind] not in cfg["commands"]:
             continue
-        if kind == "label" and not cfg["conventions"].get("maintainer_label"):
+        if kind == "label" and not has_label:
             continue
         out.append(kind)
     return out

@@ -155,7 +155,7 @@ export type ActionBody =
   | { kind: "reverify_cancel"; pr: number }
   | { kind: "merge"; pr: number }
   | { kind: "close"; pr: number; comment: string }
-  | { kind: "label"; pr: number; add: boolean }
+  | { kind: "label"; pr: number; add: boolean; label?: string }
   | { kind: "train"; prs: number[]; dry_run: boolean }
   | { kind: "rebuild"; train: number; without: number[]; dry_run: boolean }
   | { kind: "cleanup"; branch: string; apply: boolean };
@@ -186,6 +186,8 @@ export interface RepoConfig {
     train_title_prefix?: string;
     verify_workflow?: string;
     maintainer_label?: string;
+    ready_for_train_label?: string;
+    not_ready_label?: string;
     worktrees_dir?: string;
     worktree_groups: Record<string, string>;
     reverify_lock_dir?: string;
@@ -248,8 +250,10 @@ export function commandFor(cfg: RepoConfig, b: ActionBody): string {
       return `gh pr merge ${b.pr} --merge`;
     case "close":
       return `gh pr close ${b.pr}` + (b.comment ? ` --comment ${quote(b.comment)}` : "");
-    case "label":
-      return `gh pr edit ${b.pr} ${b.add ? "--add-label" : "--remove-label"} ${quote(cfg.conventions.maintainer_label ?? "")}`;
+    case "label": {
+      const lbl = b.label ?? cfg.conventions.maintainer_label ?? "";
+      return `gh pr edit ${b.pr} ${b.add ? "--add-label" : "--remove-label"} ${quote(lbl)}`;
+    }
     case "train":
       return expandCommand(cfg, "train", { prs: b.prs, dry_run: b.dry_run });
     case "rebuild":

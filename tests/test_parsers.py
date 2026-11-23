@@ -142,12 +142,16 @@ class Actions(unittest.TestCase):
         self.assertEqual(argv[1:], ["--dry-run", "351", "350"])
         self.assertEqual(argv[0], "/nonexistent/scripts/train")
 
-    def test_merge_only_trains_and_merge_commit(self) -> None:
-        _, argv = server.build_action({"kind": "merge", "pr": 365})
-        self.assertIn("--merge", argv)
-        self.assertNotIn("--squash", argv)
-        with self.assertRaises(P.ValidationError):
-            server.build_action({"kind": "merge", "pr": 351})
+    def test_merge_any_open_pr_and_reverify_only_trains(self) -> None:
+        for n in (365, 351):
+            _, argv = server.build_action({"kind": "merge", "pr": n})
+            self.assertIn("--merge", argv)
+            self.assertNotIn("--squash", argv)
+        _, argv = server.build_action({"kind": "reverify", "pr": 365})
+        self.assertIn("365", argv)
+        for kind in ("reverify", "reverify_cancel"):
+            with self.assertRaises(P.ValidationError):
+                server.build_action({"kind": kind, "pr": 351})
 
     def test_rejects_closed_pr_and_bad_kind(self) -> None:
         with self.assertRaises(P.ValidationError):

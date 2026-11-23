@@ -70,3 +70,52 @@ class ForcedRefresh(unittest.TestCase):
         self.assertEqual(cache.status, {})
         self.assertFalse(cache.data["refreshing"])
         self.assertFalse(cache.rerun)
+
+
+class VerifyRunEnrichment(unittest.TestCase):
+    def test_fetches_verify_run_for_standalone_pr_when_configured(self) -> None:
+        import copy
+
+        from tests import TEST_CONFIG, row
+
+        server.use_config(TEST_CONFIG)
+        cache = server.Cache()
+        r = row(351, is_train=False)
+        r["branch"] = "m3/wp-351"
+        r["head"] = "abc1234"
+        run_obj: server.GhRun = {
+            "databaseId": 99,
+            "status": "completed",
+            "conclusion": "success",
+            "url": "https://example.invalid/run/99",
+            "headSha": "abc1234",
+        }
+        gh_calls: list[list[str]] = []
+
+        def fake_gh(args: list[str], timeout: float = 120) -> list[server.GhRun]:  # noqa: ARG001
+            gh_calls.append(args)
+            return [run_obj]
+
+        with (
+            mock.patch.object(server, "gh_json", fake_gh),
+            mock.patch.object(server.Cache, "_verdict", return_value={"verdict": "READY", "reasons": [], "line": ""}),
+        ):
+            cache._enrich(r)
+        self.assertEqual(r["verify_run"], run_obj)
+        self.assertEqual(len(gh_calls), 1)
+        self.assertIn("--workflow", gh_calls[0])
+        self.assertIn("m3/wp-351", gh_calls[0])
+
+        # Without verify_workflow, no gh run list call is made.
+        no_wf = copy.deepcopy(TEST_CONFIG)
+        no_wf["conventions"].pop("verify_workflow", None)
+        server.use_config(no_wf)
+        r2 = row(352, is_train=False)
+        gh_calls.clear()
+        with (
+            mock.patch.object(server, "gh_json", fake_gh),
+            mock.patch.object(server.Cache, "_verdict", return_value={"verdict": "READY", "reasons": [], "line": ""}),
+        ):
+            cache._enrich(r2)
+        self.assertIsNone(r2["verify_run"])
+        self.assertEqual(gh_calls, [])

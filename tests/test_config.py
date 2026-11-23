@@ -164,6 +164,28 @@ class Disabled(unittest.TestCase):
         self.assertNotIn("prompt_append", pub["coordinator"])
         self.assertIn("reverify", pub["actions"])
 
+    def test_label_conventions_and_validation(self) -> None:
+        cfg = load_text(
+            GOOD
+            + """
+[conventions]
+ready_for_train_label = "READY_FOR_TRAIN"
+not_ready_label = "NOT_READY"
+"""
+        )
+        self.assertIn("label", K.enabled_actions(cfg))
+        server.use_config(cfg)
+        self.assertEqual(
+            server.build_action({"kind": "label", "pr": 7, "add": True, "label": "READY_FOR_TRAIN"}),
+            (7, ["gh", "pr", "edit", "7", "--add-label", "READY_FOR_TRAIN", "--repo", "o/n"]),
+        )
+        self.assertEqual(
+            server.build_action({"kind": "label", "pr": 7, "add": False, "label": "NOT_READY"}),
+            (7, ["gh", "pr", "edit", "7", "--remove-label", "NOT_READY", "--repo", "o/n"]),
+        )
+        with self.assertRaisesRegex(P.ValidationError, "unknown label"):
+            server.build_action({"kind": "label", "pr": 7, "add": True, "label": "BOGUS"})
+
 
 if __name__ == "__main__":
     unittest.main()

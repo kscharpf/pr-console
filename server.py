@@ -256,25 +256,22 @@ class Cache:
             r["constituents"] = P.train_constituents(
                 r["title"], r.get("body", ""), msgs, conv("train_title_prefix") or ""
             )
-            workflow = conv("verify_workflow")
+        workflow = conv("verify_workflow")
+        if workflow:
             try:
-                runs: list[GhRun] = (
-                    gh_json(
-                        [
-                            "run",
-                            "list",
-                            "--workflow",
-                            workflow,
-                            "--branch",
-                            r["branch"],
-                            "-L",
-                            "1",
-                            "--json",
-                            "databaseId,status,conclusion,url,headSha",
-                        ]
-                    )
-                    if workflow
-                    else []
+                runs: list[GhRun] = gh_json(
+                    [
+                        "run",
+                        "list",
+                        "--workflow",
+                        workflow,
+                        "--branch",
+                        r["branch"],
+                        "-L",
+                        "1",
+                        "--json",
+                        "databaseId,status,conclusion,url,headSha",
+                    ]
                 )
                 r["verify_run"] = runs[0] if runs else None
             except Exception as e:  # noqa: BLE001
@@ -487,14 +484,15 @@ def build_action(body: dict[str, object]) -> tuple[JobKey, list[str]]:
     def pr(v: object) -> int:
         return P.validate_pr(v, open_nums)
 
-    if kind in ("reverify", "reverify_cancel", "merge"):
+    if kind in ("reverify", "reverify_cancel"):
         n = pr(body.get("pr"))
         row = next((r for r in CACHE.snapshot()["prs"] if r["number"] == n), None)
         if not row or not row["is_train"]:
-            raise P.ValidationError("only train PRs are reverified or merged here")
-        if kind == "merge":
-            return n, ["gh", "pr", "merge", str(n), "--merge", "--repo", CONFIG["gh_repo"]]
+            raise P.ValidationError("only train PRs are reverified here")
         return n, _configured(command(str(kind), pr=n))
+    if kind == "merge":
+        n = pr(body.get("pr"))
+        return n, ["gh", "pr", "merge", str(n), "--merge", "--repo", CONFIG["gh_repo"]]
     if kind == "close":
         n = pr(body.get("pr"))
         argv = ["gh", "pr", "close", str(n), "--repo", CONFIG["gh_repo"]]
@@ -503,8 +501,18 @@ def build_action(body: dict[str, object]) -> tuple[JobKey, list[str]]:
         return n, argv
     if kind == "label":
         n = pr(body.get("pr"))
+        allowed_labels = [
+            lbl for lbl in (conv("ready_for_train_label"), conv("not_ready_label"), conv("maintainer_label")) if lbl
+        ]
+        raw_label = body.get("label")
+        if raw_label is None:
+            target_label = conv("maintainer_label") or allowed_labels[0]
+        elif isinstance(raw_label, str) and raw_label in allowed_labels:
+            target_label = raw_label
+        else:
+            raise P.ValidationError(f"unknown label {raw_label!r}")
         flag = "--add-label" if body.get("add") else "--remove-label"
-        return n, ["gh", "pr", "edit", str(n), flag, conv("maintainer_label") or "", "--repo", CONFIG["gh_repo"]]
+        return n, ["gh", "pr", "edit", str(n), flag, target_label, "--repo", CONFIG["gh_repo"]]
     if kind == "train":
         nums = [pr(v) for v in _items(body.get("prs"), "prs")]
         if not nums or len(set(nums)) != len(nums):

@@ -65,7 +65,7 @@ function Builder({ prs, order, setOrder }: Props) {
         <>
           <Title order={4}>Train builder</Title>
           <Text size="sm" c="dimmed">
-            Tick {cfg.verdicts.ready_for_train} PRs in the table; order them here by dragging or with the arrows.
+            Tick {cfg.conventions.ready_for_train_label ?? cfg.verdicts.ready_for_train ?? "ready"} PRs in the table; order them here by dragging or with the arrows.
           </Text>
           {order.length === 0 ? (
             <Text size="sm" mt="xs" c="dimmed">

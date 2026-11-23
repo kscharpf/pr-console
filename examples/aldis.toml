@@ -6,8 +6,6 @@ gh_repo = "kscharpf/aldis"
 [commands]
 dry_run_flag = "--dry-run"
 apply_flag = "--apply"
-verdict = ["scripts/pr-status", "--train", "{pr}"]
-train_verdict = ["scripts/pr-status", "{pr}"]
 reverify = ["scripts/reverify", "--wait", "{pr}"]
 reverify_cancel = ["scripts/reverify", "--cancel", "{pr}"]
 reverify_status = ["scripts/reverify", "--status", "{pr}"]
@@ -19,18 +17,14 @@ cleanup = ["scripts/cleanup-merged", "{apply}", "{branch}"]
 train_branch_prefix = "train/"
 train_title_prefix = "chore(train):"
 verify_workflow = "verify.yml"
-maintainer_label = "needs-maintainer"
+ready_for_train_label = "READY_FOR_TRAIN"
+not_ready_label = "NOT_READY"
 worktrees_dir = ".claude/worktrees"
 reverify_lock_dir = "reverify"
 
 [conventions.worktree_groups]
 "scripts/reverify worktrees" = "reverify-"
 "scripts/train worktrees" = "train/"
-
-[verdicts]
-ready_for_train = "READY FOR TRAIN"
-ready = "READY"
-not_ready = "NOT READY"
 
 [coordinator]
 description = "it dispatches wp-implementer and reviewer agents."

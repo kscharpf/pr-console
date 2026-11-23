@@ -75,9 +75,10 @@ const rowCases: [string, string, string, unknown, string?, string?][] = [
     "Merges main and updated constituent branches into the train, pushes, and starts a verify run.",
   ],
   ["reverify_cancel-200", "cancel+reverify", "scripts/reverify --cancel 200", { kind: "reverify_cancel", pr: 200 }],
-  ["merge-200", "merge", "gh pr merge 200 --merge", { kind: "merge", pr: 200 }],
-  ["label-101", "add label", "gh pr edit 101 --add-label needs-maintainer", { kind: "label", pr: 101, add: true }],
-  ["label-102", "remove label", "gh pr edit 102 --remove-label needs-maintainer", { kind: "label", pr: 102, add: false }],
+  ["merge-200", "merge train", "gh pr merge 200 --merge", { kind: "merge", pr: 200 }],
+  ["merge-101", "merge standalone PR", "gh pr merge 101 --merge", { kind: "merge", pr: 101 }],
+  ["label-101", "add label", "gh pr edit 101 --add-label needs-maintainer", { kind: "label", pr: 101, add: true, label: "needs-maintainer" }],
+  ["label-102", "remove label", "gh pr edit 102 --remove-label needs-maintainer", { kind: "label", pr: 102, add: false, label: "needs-maintainer" }],
   ["close-103", "close", "gh pr close 103", { kind: "close", pr: 103, comment: "" }],
   [
     "close-103",
@@ -95,12 +96,17 @@ for (const [id, what, command, body, fill, message] of rowCases) {
   });
 }
 
-test("merge and reverify are offered on train PRs only", async ({ page }) => {
+test("reverify is offered on train PRs only; merge and verify status are shown on all PRs", async ({ page }) => {
   await open(page);
   await expect(page.getByTestId("merge-200")).toBeVisible();
-  await expect(page.getByTestId("merge-101")).toHaveCount(0);
+  await expect(page.getByTestId("merge-101")).toBeVisible();
   await expect(page.getByTestId("reverify-101")).toHaveCount(0);
+  await expect(page.getByTestId("reverify_cancel-101")).toHaveCount(0);
   await expect(page.getByTestId("pick-103")).toHaveCount(0); // NOT READY cannot be picked
+  await expect(page.getByTestId("verify-200")).toHaveText("completed/success");
+  await expect(page.getByTestId("verify-101")).toHaveText("completed/success");
+  await expect(page.getByTestId("verify-102")).toHaveText("completed/success (stale)");
+  await expect(page.getByTestId("verify-103")).toHaveText("no run");
 });
 
 test("train builder: pick, reorder by arrow and drag, dry run, build with the open-train warning", async ({ page }) => {
@@ -207,7 +213,7 @@ test("a reload keeps working; a new tab without the token is told so", async ({ 
   // The data calls still carry the token after the reload.
   await page.getByTestId("label-101").click();
   await page.getByTestId("dialog-confirm").click();
-  await expect.poll(() => ctx.posts).toEqual([{ kind: "label", pr: 101, add: true }]);
+  await expect.poll(() => ctx.posts).toEqual([{ kind: "label", pr: 101, add: true, label: "needs-maintainer" }]);
 
   const other = await context.newPage();
   const r = await other.goto("/");
@@ -357,4 +363,67 @@ test("Refresh stays busy until a list fetched after the click arrives", async ({
   await expect(btn).not.toHaveAttribute("data-loading", "true", { timeout: 10_000 });
   await expect(page.getByTestId("meta")).not.toHaveText(before ?? "");
   expect(ctx.cspErrors).toEqual([]);
+});
+
+test.describe("label-based readiness without verdict commands", () => {
+  test.describe.configure({ timeout: 90_000 });
+  const PORT = 8796;
+  const base = `http://127.0.0.1:${PORT}`;
+  let proc: ChildProcess | null = null;
+
+  test.beforeAll(async () => {
+    proc = spawn("../.venv/bin/python", ["-I", "tests/fake_server.py", "--port", String(PORT), "--config", "../examples/aldis.toml"], {
+      stdio: "ignore",
+    });
+    await expect
+      .poll(async () => {
+        try {
+          return (await fetch(`${base}/assets/unlock.js`)).status;
+        } catch {
+          return 0;
+        }
+      }, { timeout: 25_000, message: "the third fake server did not start" })
+      .toBe(200);
+  });
+  test.afterAll(async () => {
+    const p = proc;
+    proc = null;
+    if (!p) return;
+    const gone = new Promise((ok) => p.once("exit", ok));
+    p.kill("SIGTERM");
+    await gone;
+  });
+
+  test("hides Verdict column, uses READY_FOR_TRAIN/NOT_READY labels for train picking and buttons", async ({ page }) => {
+    await page.route("**/api/prs", async (route) => {
+      const resp = await route.fetch();
+      const data = (await resp.json()) as { prs: { number: number; labels: string[] }[] };
+      for (const pr of data.prs) {
+        if (pr.number === 101) pr.labels = ["READY_FOR_TRAIN"];
+        if (pr.number === 103) pr.labels = ["NOT_READY"];
+      }
+      await route.fulfill({ response: resp, json: data });
+    });
+
+    const posts: unknown[] = [];
+    await page.route("**/api/action", async (route) => {
+      posts.push(route.request().postDataJSON());
+      await route.continue();
+    });
+
+    await page.goto(`${base}/?token=${TOKEN}`);
+    await expect(page.getByTestId("pr-101")).toBeVisible();
+    await expect(page.getByTestId("verdict-101")).toHaveCount(0);
+    await expect(page.getByRole("columnheader", { name: "Verdict" })).toHaveCount(0);
+    await expect(page.getByTestId("pick-101")).toBeVisible();
+    await expect(page.getByTestId("pick-103")).toHaveCount(0);
+    await expect(page.getByTestId("label-101")).toHaveCount(0);
+    await expect(page.getByTestId("label-101-READY_FOR_TRAIN")).toHaveText("− READY_FOR_TRAIN");
+    await expect(page.getByTestId("label-101-NOT_READY")).toHaveText("+ NOT_READY");
+
+    await page.getByTestId("label-101-NOT_READY").click();
+    await expect(page.getByTestId("dialog-command")).toHaveText("gh pr edit 101 --add-label NOT_READY");
+    await page.getByTestId("dialog-confirm").click();
+    await expect.poll(() => posts).toEqual([{ kind: "label", pr: 101, add: true, label: "NOT_READY" }]);
+  });
 });

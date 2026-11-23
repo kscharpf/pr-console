@@ -57,8 +57,8 @@ One TOML file per repo, read with `tomllib`. `examples/aldis.toml` is the config
 | `gh_repo` | `OWNER/NAME` on GitHub. Required. |
 | `[commands]` | Each command as an argument list with placeholders, run in `repo`. A relative program with a `/` resolves against `repo`; a bare name is looked up on `PATH`. |
 | `commands.dry_run_flag`, `commands.apply_flag` | What `{dry_run}` and `{apply}` expand to when set. |
-| `[conventions]` | `train_branch_prefix` (marks train PRs), `train_title_prefix` (titles that list constituents), `verify_workflow` (the workflow whose newest run a train shows), `maintainer_label`, `worktrees_dir` (relative to the checkout; paths below it are shortened), `reverify_lock_dir` (under the git common dir), `[conventions.worktree_groups]` (Sessions group name → path prefix below `worktrees_dir`). All optional; a missing one turns its feature off. |
-| `[verdicts]` | `ready_for_train`, `ready`, `not_ready`: the strings the verdict commands print, which the table colours (green, teal, red) and the train builder picks by. Required with `verdict` or `train_verdict`. |
+| `[conventions]` | `train_branch_prefix` (marks train PRs), `train_title_prefix` (titles that list constituents), `verify_workflow` (the workflow whose newest run each PR shows), `ready_for_train_label` (marks PRs ready for a train and colours green), `not_ready_label` (colours red), `maintainer_label` (colours orange), `worktrees_dir` (relative to the checkout; paths below it are shortened), `reverify_lock_dir` (under the git common dir), `[conventions.worktree_groups]` (Sessions group name → path prefix below `worktrees_dir`). All optional; a missing one turns its feature off. |
+| `[verdicts]` | `ready_for_train`, `ready`, `not_ready`: the strings the verdict commands print, which the table colours (green, teal, red) and the train builder picks by (when `ready_for_train_label` is not set). Required with `verdict` or `train_verdict`. |
 | `[coordinator]` | `prompt_append` (appended to Claude Code's system prompt for every chat) and `description` (shown on the launch form). Optional. |
 
 Commands and their placeholders:
@@ -77,7 +77,7 @@ The page reads the public part of the config (no prompt) from `GET /api/config`,
 
 ## Views
 
-- **All PRs** comes from `gh pr list --json ...`. The verdict comes from the `verdict` command, or from `train_verdict` for train PRs (branch starts with `train_branch_prefix`). These calls run 4 at a time. Results are cached per head SHA and refreshed every 180 s or when you press Refresh. Train PRs also show their constituents (from the body's `- #<n>` lines, else the `Merge pull request #<n>` commits, else the `#<n>` after the first comma of a title that starts with `train_title_prefix`) and the newest run of `gh run list --workflow <verify_workflow> --branch <b> -L 1`. An open train PR is shown in a banner.
+- **All PRs** comes from `gh pr list --json ...`. When `verdict` or `train_verdict` is configured, the Verdict column shows the output of `verdict` (or `train_verdict` for train PRs whose branch starts with `train_branch_prefix`), run 4 at a time, cached per head SHA and refreshed every 180 s or when you press Refresh; otherwise the Verdict column is hidden and `ready_for_train_label` drives train selection. Train PRs also show their constituents (from the body's `- #<n>` lines, else the `Merge pull request #<n>` commits, else the `#<n>` after the first comma of a title that starts with `train_title_prefix`). When `verify_workflow` is configured, each PR shows the newest run of `gh run list --workflow <verify_workflow> --branch <b> -L 1` (marked stale when its head SHA differs from the PR head). An open train PR is shown in a banner.
 - **Sessions** shows `git worktree list --porcelain` and `git -C <wt> status --porcelain` for each worktree. Worktrees are grouped by Claude agent lock (`claude agent agent-<id> (pid N start ...)`, and whether that pid is alive), by the `worktree_groups` of the config, or as unlocked. It also lists the reverify locks in `<git-common-dir>/<reverify_lock_dir>/<n>.lock` (symlinks to `<pid>|<start>`), each with the `reverify_status` command, and that status for every open train PR. A worktree is marked "ready to clean up" when it is clean and unlocked and its branch has a merged PR and no open one.
 - **Chats** runs Claude Code sessions (`ClaudeSDKClient`, one `claude` process per connected session, at most 8). See below.
 - **History** lists the last 100 entries of `actions.jsonl`.
@@ -93,12 +93,12 @@ Every destructive action asks in an in-page modal (never `confirm()`), which sho
 | Rebuild dry run / Rebuild | `rebuild`, with or without `{dry_run}` | yes for a real rebuild |
 | reverify (train only) | `reverify` | yes |
 | cancel+reverify (train only) | `reverify_cancel` | yes |
-| merge (train only) | `gh pr merge <n> --merge` | yes |
+| merge | `gh pr merge <n> --merge` | yes |
 | close | `gh pr close <n> [--comment ...]` | yes |
-| ± label | `gh pr edit <n> --add-label/--remove-label <maintainer_label>` | yes |
+| ± label | `gh pr edit <n> --add-label/--remove-label <label>` (for each configured `ready_for_train_label`, `not_ready_label`, `maintainer_label`) | yes |
 | cleanup… | `cleanup` without `{apply}`, then with it | the dry run first, then two confirmations |
 
-A command the config leaves out has no button, and the server refuses its POST; so does the label button without `maintainer_label`, and a Dry run button whose command has no `{dry_run}`. Merge and close need only `gh`.
+A command the config leaves out has no button, and the server refuses its POST; so does the label button without any label convention, and a Dry run button whose command has no `{dry_run}`. Merge and close need only `gh`.
 
 Every PR number must be digits and open at that moment (a fresh `gh pr list`). A branch must match `[A-Za-z0-9._/-]+`, must not start with `-` or `/`, and must not contain `..`. Commands are run from argument lists, never through a shell.
 
